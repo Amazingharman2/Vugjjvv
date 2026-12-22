@@ -9,10 +9,8 @@ services:
       - key: BOT_THREADS
         value: "2"
       - key: API_ID
-        sync: false
+        value: "23991460"
       - key: API_HASH
-        sync: false
+        value: "482b9c11ca28fdff8f0d3f9223ef0ac1"
       - key: BOT_TOKEN
-        sync: false
-      - key: BOT_ADMIN_IDS
-        sync: false
+        value: "7795057248:AAGN-tSkP_vh38xDmAwd3ZxxVIkUC8QkaAI"

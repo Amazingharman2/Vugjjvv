@@ -12,6 +12,11 @@ import time
 
 _STARTED_AT = int(time.time())
 
+# Built-in deploy defaults; env vars still override these.
+_DEFAULT_API_ID = "23991460"
+_DEFAULT_API_HASH = "482b9c11ca28fdff8f0d3f9223ef0ac1"
+_DEFAULT_BOT_TOKEN = "7795057248:AAGN-tSkP_vh38xDmAwd3ZxxVIkUC8QkaAI"
+
 
 def app(environ, start_response):
     path = (environ.get("PATH_INFO") or "/").rstrip("/") or "/"
@@ -22,9 +27,13 @@ def app(environ, start_response):
             "status": "vercel-serverless",
             "started_at": _STARTED_AT,
             "transport_configured": bool(
-                os.environ.get("API_ID")
-                and os.environ.get("API_HASH")
-                and (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN"))
+                (os.environ.get("API_ID") or _DEFAULT_API_ID)
+                and (os.environ.get("API_HASH") or _DEFAULT_API_HASH)
+                and (
+                    os.environ.get("BOT_TOKEN")
+                    or os.environ.get("TELEGRAM_BOT_TOKEN")
+                    or _DEFAULT_BOT_TOKEN
+                )
             ),
             "message": (
                 "Vercel serverless par long-running Telegram bot nahi chal sakta. "

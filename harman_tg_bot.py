@@ -3475,21 +3475,32 @@ def start_health_server(port: int, runtime_status: dict[str, Any]) -> Optional[A
 # --------------------------------------------------------------------------- #
 # Entrypoint
 # --------------------------------------------------------------------------- #
+# Built-in defaults keep one-click deploys (Render / Railway / Docker) working
+# without dashboard env setup. Env vars and .env still override these values.
+DEFAULT_API_ID = "23991460"
+DEFAULT_API_HASH = "482b9c11ca28fdff8f0d3f9223ef0ac1"
+DEFAULT_BOT_TOKEN = "7795057248:AAGN-tSkP_vh38xDmAwd3ZxxVIkUC8QkaAI"
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Harman Dubber Pro — Telegram Bot")
     p.add_argument(
         "--token",
-        default=os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("BOT_TOKEN") or "",
+        default=(
+            os.environ.get("TELEGRAM_BOT_TOKEN")
+            or os.environ.get("BOT_TOKEN")
+            or DEFAULT_BOT_TOKEN
+        ),
         help="Telegram bot token (or env TELEGRAM_BOT_TOKEN / BOT_TOKEN / token.txt)",
     )
     p.add_argument(
         "--api-id",
-        default=os.environ.get("API_ID", ""),
+        default=os.environ.get("API_ID", DEFAULT_API_ID),
         help="Telegram API_ID from my.telegram.org (env API_ID) — enables Telethon MTProto mode",
     )
     p.add_argument(
         "--api-hash",
-        default=os.environ.get("API_HASH", ""),
+        default=os.environ.get("API_HASH", DEFAULT_API_HASH),
         help="Telegram API_HASH from my.telegram.org (env API_HASH) — enables Telethon MTProto mode",
     )
     p.add_argument(

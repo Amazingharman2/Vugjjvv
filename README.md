@@ -39,7 +39,8 @@ multiple parallel queue lanes.
 | `railway.json` / `Procfile` | Railway auto-deploy config (Dockerfile + restart policy) |
 | `vercel.json` / `api/index.py` | Vercel serverless status page (bot cannot run long-lived on Vercel) |
 | `.env.example` | Placeholder env file for deployment |
-| `.env` (secret, mode 600) | `API_ID`, `API_HASH`, `BOT_TOKEN` (not committed) |
+| `.env` (mode 600, gitignored) | Local overrides for `API_ID`, `API_HASH`, `BOT_TOKEN` |
+| `render.yaml` | Render Blueprint with built-in credentials (no dashboard env needed) |
 | `token.txt` (optional) | Alternative place to save just the bot token |
 | `bot.log` / `bot.pid` | Runtime log and PID created when started in background |
 
@@ -79,8 +80,9 @@ BOT_TOKEN=123456789:AA-your-bot-token
 - You can also pass `--api-id`, `--api-hash`, `--token`, or use
   `TELEGRAM_BOT_TOKEN=...` / `token.txt`.
 
-> Keep `.env`, tokens and API hash secret. `.env` is mode 600 and ignored by
-> git. If a token leaks, revoke it from @BotFather (`/revoke`).
+> `.env` local hai (mode 600, gitignored). Script me built-in defaults bhi hain
+> (public repo me visible) — production me env vars / private repo use karo aur
+> leak hone par @BotFather se `/revoke` karo.
 
 ## Run
 
@@ -214,17 +216,23 @@ resend can retry later.
 
 ## Deployment (Render / Railway / Vercel / Docker)
 
-All platforms read credentials from environment variables (`.env` is ignored
-by git and `.dockerignore`). Set these in the platform dashboard:
+All platforms read credentials from environment variables, and this repo also
+ships built-in defaults in `harman_tg_bot.py` + `render.yaml` so Render /
+Railway / Docker deploy without dashboard env setup. Env vars and local `.env`
+still override the defaults. Optional variables:
 
 | Variable | Required | Notes |
 |---|---|---|
-| `API_ID` | yes (for MTProto) | from https://my.telegram.org |
-| `API_HASH` | yes (for MTProto) | from https://my.telegram.org |
-| `BOT_TOKEN` | yes | from @BotFather |
+| `API_ID` | built-in default | override with your own from https://my.telegram.org |
+| `API_HASH` | built-in default | override with your own from https://my.telegram.org |
+| `BOT_TOKEN` | built-in default | override with your own from @BotFather |
 | `BOT_THREADS` | no | worker lanes, default `2` (1–8) |
 | `BOT_ADMIN_IDS` | no | comma-separated Telegram user IDs allowed to change `/threads` |
 | `BOT_DATA_DIR` | Docker default `/data` | SQLite DB + uploads/downloads/jobs (mount a persistent volume here) |
+
+> ⚠️ The built-in defaults are committed in this public repo at the owner's
+> request, so the credentials are visible to anyone with repo access. Use a
+> private repo or rotate credentials / use dashboard env vars for production.
 
 The container installs `tor` + `ffmpeg` at build time and runs
 `python harman_tg_bot.py --threads 2`. When `PORT` is set, a tiny health server
@@ -237,8 +245,7 @@ over `getUpdates`/MTProto updates and duplicate job processing.
 1. Push this repo to GitHub.
 2. Render Dashboard → **New → Blueprint** → connect the repo. Render reads
    `render.yaml` (Docker web service, health check `/healthz`).
-3. Fill `API_ID`, `API_HASH`, `BOT_TOKEN` when prompted (and optionally
-   `BOT_ADMIN_IDS`). Deploy.
+3. Credentials built-in hain — koi env prompt nahi aayega, direct Deploy.
 4. Free plan notes: web service sleeps after inactivity and disk is ephemeral
    (SQLite queue/session resets on redeploy/restart). For always-on + persistent
    storage, upgrade the instance and add a Render Disk mounted at `/data`.
@@ -247,8 +254,8 @@ over `getUpdates`/MTProto updates and duplicate job processing.
 
 1. Railway → **New Project → Deploy from GitHub repo** (or `railway up`).
    Railway reads `railway.json` + `Dockerfile` (Docker builder, `/healthz`).
-2. Add variables `API_ID`, `API_HASH`, `BOT_TOKEN` (plus optional
-   `BOT_ADMIN_IDS` / `BOT_THREADS`).
+2. Built-in defaults se credentials automatically mil jayenge; optional
+   override ke liye dashboard Variables use karo.
 3. Recommended: attach a Railway Volume mounted at `/data` so
    `bot.sqlite3`, Telethon session and queued jobs survive redeploys.
 
@@ -258,8 +265,6 @@ over `getUpdates`/MTProto updates and duplicate job processing.
 docker build -t harman-tg-bot .
 docker run -d --name harman-tg-bot --restart unless-stopped \
   -p 8080:8080 \
-  -e API_ID=1234567 -e API_HASH=your_api_hash -e BOT_TOKEN=123456:AA... \
-  -e BOT_THREADS=2 \
   -v harman_bot_data:/data \
   harman-tg-bot
 curl http://127.0.0.1:8080/healthz
