@@ -1,0 +1,9 @@
+.env
+token.txt
+bot.log
+bot.pid
+__pycache__/
+*.pyc
+*.session
+*.session-journal
+public_files/
