@@ -31,9 +31,15 @@ multiple parallel queue lanes.
 |---|---|
 | `harman_tg_bot.py` | Bot entry point (Telegram API, queue, settings, workers) |
 | `harman_dubber_pro.py` | Shared dubbing core copied from the APK source |
-| `run_bot.sh` | Convenience launcher |
+| `run_bot.sh` | Portable launcher (`/bin/sh`) |
 | `test_bot_mock.py` | Offline end-to-end test with a mock Telegram API |
-| `.env` (secret, mode 600) | `API_ID`, `API_HASH`, `BOT_TOKEN` |
+| `requirements.txt` | Python dependencies (`requests`, `PySocks`, `telethon`) |
+| `Dockerfile` / `.dockerignore` | Container image with Tor + ffmpeg + Python (secrets excluded) |
+| `render.yaml` | Render Blueprint auto-deploy (Docker web service + `/healthz`) |
+| `railway.json` / `Procfile` | Railway auto-deploy config (Dockerfile + restart policy) |
+| `vercel.json` / `api/index.py` | Vercel serverless status page (bot cannot run long-lived on Vercel) |
+| `.env.example` | Placeholder env file for deployment |
+| `.env` (secret, mode 600) | `API_ID`, `API_HASH`, `BOT_TOKEN` (not committed) |
 | `token.txt` (optional) | Alternative place to save just the bot token |
 | `bot.log` / `bot.pid` | Runtime log and PID created when started in background |
 
@@ -120,6 +126,9 @@ Useful flags:
 - `--api-id ID` / `--api-hash HASH` — Telethon MTProto credentials
 - `--bot-api` — force HTTP Bot API mode even if API credentials exist
 - `--no-auto-install` — skip automatic tor/ffmpeg/telethon installation
+- `--health-port N` — HTTP health server on `0.0.0.0:N` (`/`, `/healthz`,
+  `/health`, `/status`); defaults to env `PORT`/`HEALTH_PORT` (used by Render /
+  Railway / Docker)
 - `--api-base URL` — use a local Telegram Bot API server (default
   `https://api.telegram.org`)
 - `--max-upload-mb N` / `--max-download-mb N` — override size limits
@@ -202,6 +211,68 @@ mobile (2 lanes is a good default; more lanes = more CPU/RAM/network load).
 
 The bot reports the server-side path when delivery is too large; `/history` →
 resend can retry later.
+
+## Deployment (Render / Railway / Vercel / Docker)
+
+All platforms read credentials from environment variables (`.env` is ignored
+by git and `.dockerignore`). Set these in the platform dashboard:
+
+| Variable | Required | Notes |
+|---|---|---|
+| `API_ID` | yes (for MTProto) | from https://my.telegram.org |
+| `API_HASH` | yes (for MTProto) | from https://my.telegram.org |
+| `BOT_TOKEN` | yes | from @BotFather |
+| `BOT_THREADS` | no | worker lanes, default `2` (1–8) |
+| `BOT_ADMIN_IDS` | no | comma-separated Telegram user IDs allowed to change `/threads` |
+| `BOT_DATA_DIR` | Docker default `/data` | SQLite DB + uploads/downloads/jobs (mount a persistent volume here) |
+
+The container installs `tor` + `ffmpeg` at build time and runs
+`python harman_tg_bot.py --threads 2`. When `PORT` is set, a tiny health server
+listens on `0.0.0.0:$PORT` (`/healthz`) so web-service health checks pass. Use
+**1 instance/replica only** — two bot instances with the same token will fight
+over `getUpdates`/MTProto updates and duplicate job processing.
+
+### Render (auto-deploy)
+
+1. Push this repo to GitHub.
+2. Render Dashboard → **New → Blueprint** → connect the repo. Render reads
+   `render.yaml` (Docker web service, health check `/healthz`).
+3. Fill `API_ID`, `API_HASH`, `BOT_TOKEN` when prompted (and optionally
+   `BOT_ADMIN_IDS`). Deploy.
+4. Free plan notes: web service sleeps after inactivity and disk is ephemeral
+   (SQLite queue/session resets on redeploy/restart). For always-on + persistent
+   storage, upgrade the instance and add a Render Disk mounted at `/data`.
+
+### Railway (auto-deploy)
+
+1. Railway → **New Project → Deploy from GitHub repo** (or `railway up`).
+   Railway reads `railway.json` + `Dockerfile` (Docker builder, `/healthz`).
+2. Add variables `API_ID`, `API_HASH`, `BOT_TOKEN` (plus optional
+   `BOT_ADMIN_IDS` / `BOT_THREADS`).
+3. Recommended: attach a Railway Volume mounted at `/data` so
+   `bot.sqlite3`, Telethon session and queued jobs survive redeploys.
+
+### Docker (any VPS / local server)
+
+```bash
+docker build -t harman-tg-bot .
+docker run -d --name harman-tg-bot --restart unless-stopped \
+  -p 8080:8080 \
+  -e API_ID=1234567 -e API_HASH=your_api_hash -e BOT_TOKEN=123456:AA... \
+  -e BOT_THREADS=2 \
+  -v harman_bot_data:/data \
+  harman-tg-bot
+curl http://127.0.0.1:8080/healthz
+```
+
+### Vercel (status page only — limitation)
+
+`vercel.json` + `api/index.py` deploy a small JSON status page so the project
+builds on Vercel, but **the Telegram bot itself cannot run on Vercel**:
+serverless functions are short-lived, cannot keep Telethon polling/Tor/ffmpeg
+workers alive, and have no persistent SQLite/filesystem queue. Use Render,
+Railway, Docker or a VPS for the real bot. Import the repo on Vercel if you
+just want the health page.
 
 ## Testing
 

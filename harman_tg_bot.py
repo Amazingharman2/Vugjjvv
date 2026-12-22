@@ -3177,6 +3177,14 @@ class Bot:
             raise TelegramError("getMe failed — token galat lagta hai.")
         self.bot_username = str(me.get("username") or "")
         log.info("Authorized as @%s (id=%s)", self.bot_username, me.get("id"))
+        runtime_status = getattr(self, "runtime_status", None)
+        if isinstance(runtime_status, dict):
+            runtime_status.update({
+                "status": "running",
+                "bot": self.bot_username,
+                "transport": "telethon-mtproto" if self.mtproto else "bot-api-http",
+                "threads": self.threads,
+            })
         try:
             self.api.call("setMyCommands", {
                 "commands": [{"command": c, "description": d} for c, d in BOT_COMMANDS]
@@ -3412,6 +3420,59 @@ def ensure_telethon(auto_install: bool = True) -> bool:
 
 
 # --------------------------------------------------------------------------- #
+# HTTP health server (Render / Railway / Docker web services)
+# --------------------------------------------------------------------------- #
+def start_health_server(port: int, runtime_status: dict[str, Any]) -> Optional[Any]:
+    """Bind a tiny HTTP health endpoint on 0.0.0.0:port in a daemon thread."""
+    try:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    except Exception as exc:  # pragma: no cover
+        log.warning("Health server import failed: %s", exc)
+        return None
+
+    class _Handler(BaseHTTPRequestHandler):
+        def _respond(self, send_body: bool = True) -> None:
+            path = self.path.split("?", 1)[0]
+            if path not in ("/", "/health", "/healthz", "/status"):
+                body = json.dumps({"ok": False, "error": "not found"}).encode("utf-8")
+                self.send_response(404)
+            else:
+                body = json.dumps(runtime_status, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if send_body:
+                try:
+                    self.wfile.write(body)
+                except Exception:
+                    pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._respond(True)
+
+        def do_HEAD(self) -> None:  # noqa: N802
+            self._respond(False)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            log.debug("health: " + fmt, *args)
+
+    class _Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    try:
+        httpd = _Server(("0.0.0.0", int(port)), _Handler)
+    except Exception as exc:
+        log.warning("Health server bind failed on port %s: %s", port, exc)
+        return None
+    threading.Thread(target=httpd.serve_forever, name="health-http", daemon=True).start()
+    log.info("Health HTTP server listening on 0.0.0.0:%s", port)
+    return httpd
+
+
+# --------------------------------------------------------------------------- #
 # Entrypoint
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
@@ -3460,6 +3521,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--poll-timeout", type=int, default=25, help="Telegram poll timeout seconds (default 25)")
     p.add_argument("--max-upload-mb", type=int, default=None, help="Max outgoing Telegram file size MB (default 50 Bot API / 2000 MTProto or local)")
     p.add_argument("--max-download-mb", type=int, default=None, help="Max incoming Telegram file size MB (default 20 Bot API / 2000 MTProto or local)")
+    p.add_argument(
+        "--health-port",
+        type=int,
+        default=None,
+        help="HTTP health-check port (default: env PORT/HEALTH_PORT; 0 disables)",
+    )
     p.add_argument("--log-level", default=os.environ.get("BOT_LOG_LEVEL", "INFO"))
     return p
 
@@ -3501,6 +3568,28 @@ def main(argv: Optional[list[str]] = None) -> int:
             f"   python {Path(__file__).name}\n"
         )
         return 2
+
+    # Optional HTTP health server for Render/Railway/Docker web services.
+    health_port = args.health_port
+    if health_port is None:
+        raw_port = (os.environ.get("PORT") or os.environ.get("HEALTH_PORT") or "").strip()
+        try:
+            health_port = int(raw_port) if raw_port else 0
+        except ValueError:
+            log.warning("Invalid PORT/HEALTH_PORT %r — health server disabled", raw_port)
+            health_port = 0
+    runtime_status: dict[str, Any] = {
+        "ok": True,
+        "status": "starting",
+        "service": "harman-tg-bot",
+        "version": BOT_VERSION,
+        "bot": "",
+        "transport": "starting",
+        "threads": 0,
+        "pid": os.getpid(),
+        "started_at": int(time.time()),
+    }
+    health_server = start_health_server(health_port, runtime_status) if health_port else None
 
     # Environment for the shared pipeline module (must be set before import).
     os.environ["VMEG_DATA_DIR"] = str(data_dir)
@@ -3544,6 +3633,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     else:
         log.info("Telegram transport: Bot API HTTP (API_ID/API_HASH set nahi ya --bot-api)")
 
+    runtime_status["transport"] = "telethon-mtproto" if mtproto else "bot-api-http"
     bot = Bot(
         token=token,
         api_base=args.api_base,
@@ -3555,6 +3645,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         api_client=api_client,
         mtproto=mtproto,
     )
+    runtime_status["threads"] = bot.threads
+    bot.runtime_status = runtime_status
 
     def _on_signal(signum, frame):
         log.info("Signal %s received — stopping…", signum)
@@ -3569,11 +3661,23 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         bot.run()
     except TelegramError as exc:
+        runtime_status["status"] = "error"
+        runtime_status["error"] = str(exc)[:300]
         log.error("Telegram error: %s", exc)
         if exc.code == 401:
             log.error("Bot token galat hai ya revoke ho gaya. @BotFather se naya token lo.")
         return 1
+    except Exception as exc:
+        runtime_status["status"] = "error"
+        runtime_status["error"] = str(exc)[:300]
+        raise
     finally:
+        try:
+            if health_server is not None:
+                health_server.shutdown()
+                health_server.server_close()
+        except Exception:
+            pass
         try:
             if api_client is not None:
                 api_client.close()
