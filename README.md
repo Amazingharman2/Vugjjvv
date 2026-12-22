@@ -1,6 +1,6 @@
-# Harman Dubber Pro — Telegram Bot
+#  — Telegram Bot
 
-Telegram bot version of `harman_dubber_pro.py` with the **same working dubbing
+Telegram bot version of `pro.py` with the **same working dubbing
 pipeline** plus Telegram-focused customization, custom worker threads and
 multiple parallel queue lanes.
 
